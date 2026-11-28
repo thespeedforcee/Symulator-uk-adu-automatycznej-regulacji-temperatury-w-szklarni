@@ -40,7 +40,7 @@ WARUNKI = {
 
 def zbuduj_warunki(klucz_warunkow, naslonecznienie, temperatura_zewnetrzna):
     if klucz_warunkow == "sloneczny_dzien":
-        return warunki_sloneczny_dzien()
+        return warunki_sloneczny_dzien(temperatura_zewnetrzna)
     if klucz_warunkow == "zachmurzenie":
         return warunki_zachmurzenie()
     if klucz_warunkow == "drzwi_i_wiatr":
@@ -77,7 +77,9 @@ panel_sterowania = html.Div(className="panel-sterowania", children=[
            html.Label("warunki pogodowe", htmlFor="wybor_warunkow"),
            dcc.Dropdown(id="wybor_warunkow", clearable=False, value="sloneczny_dzien",
                         options=[{"label": opis["etykieta"], "value": klucz} for klucz, opis in WARUNKI.items()]),
-           html.P(id="opis_warunkow", className="opis")),
+           html.P(id="opis_warunkow", className="opis"),
+           dcc.Checklist(id="okno_otwarte", value=[],
+                         options=[{"label": " okno do wietrzenia otwarte", "value": "otwarte"}])),
 
     sekcja("cel regulacji",
            suwak("temperatura_zadana", "temperatura zadana", "°C", 10, 35, 0.5, 24),
@@ -91,9 +93,9 @@ panel_sterowania = html.Div(className="panel-sterowania", children=[
            html.P("Po wybraniu szklarni suwaki ustawiają się na nastawy z doboru (dobor_nastaw.py).",
                   className="opis")),
 
-    sekcja("stałe warunki",
-           suwak("naslonecznienie", "nasłonecznienie", "W/m²", 0, 1000, 10, 500),
-           suwak("temperatura_zewnetrzna", "temperatura zewnętrzna", "°C", -20, 35, 0.5, 10)),
+    sekcja("warunki zewnętrzne",
+           suwak("naslonecznienie", "nasłonecznienie (tryb stały)", "W/m²", 0, 1000, 10, 500),
+           suwak("temperatura_zewnetrzna", "temperatura zewnętrzna (bazowa / stała)", "°C", -20, 35, 0.5, 8)),
 
     sekcja("symulacja",
            suwak("czas_symulacji", "czas symulacji", "h", 1, 24, 0.5, 12),
@@ -154,7 +156,8 @@ def ustaw_nastawy_dla_szklarni(klucz_szklarni):
     szklarnia = SZKLARNIE[klucz_szklarni]
     opis = (f"{szklarnia.powierzchnia_podlogi:.0f} m² podłogi, U = {szklarnia.wspolczynnik_przenikania_ciepla} W/(m²·K), "
             f"grzałka {szklarnia.maksymalna_moc_grzalki / 1000:.0f} kW, "
-            f"wentylator {szklarnia.maksymalny_przeplyw_wentylatora} m³/s")
+            f"wentylator {szklarnia.maksymalny_przeplyw_wentylatora} m³/s, "
+            f"okno {szklarnia.przeplyw_okna} m³/s")
     return szklarnia.dobrane_wzmocnienie, szklarnia.dobrany_czas_zdwojenia, opis
 
 
@@ -168,13 +171,15 @@ def ustaw_nastawy_dla_szklarni(klucz_szklarni):
     Output("temperatura_zewnetrzna", "disabled"),
     Output("opis_warunkow", "children"),
     Input("wybor_warunkow", "value"),
+    State("temperatura_zewnetrzna", "value"),
 )
-def ustaw_suwaki_dla_warunkow(klucz_warunkow):
+def ustaw_suwaki_dla_warunkow(klucz_warunkow, temperatura_zewnetrzna):
     opis = WARUNKI[klucz_warunkow]
     warunki_z_suwakow = klucz_warunkow == "stale"
-    warunki = zbuduj_warunki(klucz_warunkow, 0.0, 0.0)
+    mozna_zmieniac_tzew = klucz_warunkow in ("stale", "sloneczny_dzien")
+    warunki = zbuduj_warunki(klucz_warunkow, 0.0, temperatura_zewnetrzna)
     return (opis["czas"], opis["temperatura_poczatkowa"],
-            not warunki_z_suwakow, not warunki_z_suwakow, warunki.opis)
+            not warunki_z_suwakow, not mozna_zmieniac_tzew, warunki.opis)
 
 
 # ---------------------------------------------------------------------------
@@ -192,6 +197,7 @@ def ustaw_suwaki_dla_warunkow(klucz_warunkow):
     Input("przycisk_obliczen", "n_clicks"),
     State("wybor_szklarni", "value"),
     State("wybor_warunkow", "value"),
+    State("okno_otwarte", "value"),
     State("temperatura_zadana", "value"),
     State("temperatura_poczatkowa", "value"),
     State("regulacja_wlaczona", "value"),
@@ -202,7 +208,7 @@ def ustaw_suwaki_dla_warunkow(klucz_warunkow):
     State("czas_symulacji", "value"),
     State("okres_probkowania", "value"),
 )
-def wykonaj_obliczenia(liczba_klikniec, klucz_szklarni, klucz_warunkow, temperatura_zadana,
+def wykonaj_obliczenia(liczba_klikniec, klucz_szklarni, klucz_warunkow, okno_otwarte, temperatura_zadana,
                        temperatura_poczatkowa, regulacja_wlaczona, wzmocnienie, czas_zdwojenia,
                        naslonecznienie, temperatura_zewnetrzna, czas_symulacji, okres_probkowania):
     szklarnia = SZKLARNIE[klucz_szklarni]
@@ -216,6 +222,7 @@ def wykonaj_obliczenia(liczba_klikniec, klucz_szklarni, klucz_warunkow, temperat
         okres_probkowania=okres_probkowania,
         czas_symulacji_godziny=czas_symulacji,
         regulacja_wlaczona="wlaczona" in (regulacja_wlaczona or []),
+        okno_otwarte="otwarte" in (okno_otwarte or []),
     )
     wskazniki = wyniki["wskazniki_jakosci"]
     return (
@@ -274,7 +281,7 @@ def wykres_bilansu(wyniki):
     linia(figura, czas, [-moc for moc in wyniki["straty_obudowa_kW"]], "odpływ: przez szkło", KOLOR_OBUDOWA, "kW")
     linia(figura, czas, [-moc for moc in wyniki["straty_wentylacja_kW"]], "odpływ: wentylacja", KOLOR_WENTYLACJA, "kW")
     if any(wyniki["straty_drzwi_kW"]):
-        linia(figura, czas, [-moc for moc in wyniki["straty_drzwi_kW"]], "odpływ: otwarte drzwi", KOLOR_DRZWI, "kW")
+        linia(figura, czas, [-moc for moc in wyniki["straty_drzwi_kW"]], "odpływ: otwarte okno / drzwi", KOLOR_DRZWI, "kW")
     figura.add_hline(y=0, line={"color": "#9a9994", "width": 1})
     return wyglad(figura, "b) bilans energii: dopływy ciepła (+) i odpływy (−)", "moc [kW]")
 

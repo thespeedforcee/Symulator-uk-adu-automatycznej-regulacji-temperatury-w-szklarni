@@ -60,6 +60,7 @@ class Szklarnia:
     pojemnosc_cieplna_na_metr_kwadratowy: float  # rośliny, gleba, konstrukcja [J/(K*m^2)]
     maksymalna_moc_grzalki: float             # [W]
     maksymalny_przeplyw_wentylatora: float    # [m^3/s]
+    przeplyw_okna: float                      # wymiana powietrza przez okno do wietrzenia [m^3/s]
     dobrane_wzmocnienie: float                # Kp z doboru nastaw [1/°C]
     dobrany_czas_zdwojenia: float             # Ti z doboru nastaw [s]
 
@@ -90,6 +91,7 @@ SZKLARNIE = {
         wspolczynnik_przenikania_ciepla=6.0, przepuszczalnosc_promieniowania=0.75,
         pojemnosc_cieplna_na_metr_kwadratowy=15_000.0,
         maksymalna_moc_grzalki=6_000.0, maksymalny_przeplyw_wentylatora=1.2,
+        przeplyw_okna=0.4,
         dobrane_wzmocnienie=5.0, dobrany_czas_zdwojenia=300.0,
     ),
     "ogrodnicza": Szklarnia(
@@ -98,6 +100,7 @@ SZKLARNIE = {
         wspolczynnik_przenikania_ciepla=6.0, przepuszczalnosc_promieniowania=0.7,
         pojemnosc_cieplna_na_metr_kwadratowy=15_000.0,
         maksymalna_moc_grzalki=30_000.0, maksymalny_przeplyw_wentylatora=6.0,
+        przeplyw_okna=1.5,
         dobrane_wzmocnienie=8.0, dobrany_czas_zdwojenia=300.0,
     ),
     "tunel": Szklarnia(
@@ -106,6 +109,7 @@ SZKLARNIE = {
         wspolczynnik_przenikania_ciepla=4.0, przepuszczalnosc_promieniowania=0.8,
         pojemnosc_cieplna_na_metr_kwadratowy=15_000.0,
         maksymalna_moc_grzalki=60_000.0, maksymalny_przeplyw_wentylatora=25.0,
+        przeplyw_okna=4.0,
         dobrane_wzmocnienie=5.0, dobrany_czas_zdwojenia=300.0,
     ),
 }
@@ -133,12 +137,12 @@ def _profil_dzienny(czas, godzina_startu, minimum, maksimum, godzina_maksimum, p
     return minimum + (maksimum - minimum) * math.cos(przesuniecie * math.pi / 2)
 
 
-def warunki_sloneczny_dzien():
+def warunki_sloneczny_dzien(temperatura_bazowa=8.0):
     return WarunkiPogodowe(
-        nazwa="słoneczny dzień (6:00–18:00)",
-        opis="rano chłodno i ciemno, w południe do 850 W/m² i 19 °C na zewnątrz",
+        nazwa="słoneczny dzień (sinusoida 6:00–18:00)",
+        opis=f"sinusoida dobowa: słońce do 850 W/m², na zewnątrz od {temperatura_bazowa:g} do {temperatura_bazowa + 11.0:g} °C",
         naslonecznienie=lambda czas: _profil_dzienny(czas, 6.0, 0.0, 850.0, 13.0, 7.0),
-        temperatura_zewnetrzna=lambda czas: _profil_dzienny(czas, 6.0, 8.0, 19.0, 15.0, 10.0),
+        temperatura_zewnetrzna=lambda czas: _profil_dzienny(czas, 6.0, temperatura_bazowa, temperatura_bazowa + 11.0, 15.0, 10.0),
     )
 
 
@@ -234,7 +238,7 @@ def skladniki_bilansu(temperatura_wewnetrzna, temperatura_zewnetrzna, nasloneczn
 
 def symuluj(szklarnia, warunki, temperatura_zadana, temperatura_poczatkowa,
             wzmocnienie, czas_zdwojenia, okres_probkowania, czas_symulacji_godziny,
-            regulacja_wlaczona=True):
+            regulacja_wlaczona=True, okno_otwarte=False):
     liczba_krokow = int(czas_symulacji_godziny * SEKUND_W_GODZINIE / okres_probkowania)
     regulator = RegulatorPI(wzmocnienie, czas_zdwojenia, okres_probkowania)
     pojemnosc_cieplna = szklarnia.pojemnosc_cieplna
@@ -254,7 +258,7 @@ def symuluj(szklarnia, warunki, temperatura_zadana, temperatura_poczatkowa,
         naslonecznienie = warunki.naslonecznienie(czas)
         temperatura_zewnetrzna = warunki.temperatura_zewnetrzna(czas)
         mnoznik_wiatru = warunki.mnoznik_wiatru(czas)
-        przeplyw_przez_drzwi = warunki.przeplyw_przez_drzwi(czas)
+        przeplyw_przez_drzwi = warunki.przeplyw_przez_drzwi(czas) + (szklarnia.przeplyw_okna if okno_otwarte else 0.0)
 
         uchyb = temperatura_zadana - temperatura_zmierzona
         sterowanie = regulator.oblicz_sterowanie(uchyb) if regulacja_wlaczona else 0.0
